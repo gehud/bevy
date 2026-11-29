@@ -559,6 +559,24 @@ impl WorldInstanceSpawner {
             .flatten()
             .copied()
     }
+    /// Iterates over source entity IDs and their corresponding spawned entity IDs.
+    ///
+    /// A spawned entity ID can change after an asset reload. Use the source ID
+    /// together with the instance ID to correlate entities across reloads.
+    pub fn iter_instance_entity_mappings(
+        &self,
+        instance_id: InstanceId,
+    ) -> impl Iterator<Item = (Entity, Entity)> + '_ {
+        self.spawned_instances
+            .get(&instance_id)
+            .into_iter()
+            .flat_map(|instance| {
+                instance
+                    .entity_map
+                    .iter()
+                    .map(|(&source, &spawned)| (source, spawned))
+            })
+    }
 }
 
 /// System that handles scheduled world asset instance spawning and despawning through a [`WorldInstanceSpawner`].
