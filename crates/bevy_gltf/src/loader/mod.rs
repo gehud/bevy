@@ -57,7 +57,8 @@ use wgpu_types::Face;
 use crate::{
     convert_coordinates::ConvertCoordinates as _, vertex_attributes::convert_attribute, Gltf,
     GltfAssetLabel, GltfExtras, GltfMaterial, GltfMaterialExtras, GltfMaterialName, GltfMeshExtras,
-    GltfMeshName, GltfNode, GltfSceneExtras, GltfSceneName, GltfSkin, GltfSkinnedMeshBoundsPolicy,
+    GltfMeshName, GltfNode, GltfSceneEntityKey, GltfSceneExtras, GltfSceneName, GltfSkin,
+    GltfSkinnedMeshBoundsPolicy,
 };
 
 #[cfg(feature = "bevy_animation")]
@@ -1046,6 +1047,7 @@ impl GltfLoader {
             let world_root_id = world
                 .spawn((
                     world_root_transform,
+                    GltfSceneEntityKey::Scene(scene.index()),
                     Visibility::default(),
                     Name::new(
                         scene
@@ -1547,7 +1549,11 @@ fn load_node(
     // of negative scale factors is odd. if so we will assign a copy of the material with face
     // culling inverted, rather than modifying the mesh data directly.
     let is_scale_inverted = world_transform.scale.is_negative_bitmask().count_ones() & 1 == 1;
-    let mut node = child_spawner.spawn((transform, Visibility::default()));
+    let mut node = child_spawner.spawn((
+        transform,
+        Visibility::default(),
+        GltfSceneEntityKey::Node(gltf_node.index()),
+    ));
 
     let name = node_name(gltf_node);
     node.insert(name.clone());
@@ -1682,6 +1688,10 @@ fn load_node(
                     Mesh3d(load_context.get_label_handle(primitive_label.to_string())),
                     // TODO: could add the `GltfMaterial` here
                     mesh_entity_transform,
+                    GltfSceneEntityKey::Primitive {
+                        node: gltf_node.index(),
+                        primitive: primitive.index(),
+                    },
                 ));
 
                 if gltf_node.skin().is_some() {
@@ -1775,6 +1785,7 @@ fn load_node(
                         illuminance: light.intensity(),
                         ..Default::default()
                     });
+                    entity.insert(GltfSceneEntityKey::Light(gltf_node.index()));
                     if let Some(name) = light.name() {
                         entity.insert(Name::new(name.to_string()));
                     }
@@ -1798,6 +1809,7 @@ fn load_node(
                         radius: 0.0,
                         ..Default::default()
                     });
+                    entity.insert(GltfSceneEntityKey::Light(gltf_node.index()));
                     if let Some(name) = light.name() {
                         entity.insert(Name::new(name.to_string()));
                     }
@@ -1826,6 +1838,7 @@ fn load_node(
                         outer_angle: outer_cone_angle,
                         ..Default::default()
                     });
+                    entity.insert(GltfSceneEntityKey::Light(gltf_node.index()));
                     if let Some(name) = light.name() {
                         entity.insert(Name::new(name.to_string()));
                     }
