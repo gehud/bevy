@@ -368,6 +368,10 @@ impl WorldInstanceSpawner {
                         // but otherwise, entities may be left behind, or be left in an otherwise
                         // invalid state (e.g., invalid relationships).
                         Self::despawn_instance_internal(world, instance_info);
+                        // The parent may be part of another instance that was just updated.
+                        if !Self::parent_exists(world, instance_info.parent) {
+                            continue;
+                        }
                         Self::spawn_sync_internal(world, *id, &mut instance_info.entity_map)?;
                         Self::set_instance_parent_sync(world, instance_info);
                         // We trigger `WorldInstanceReady` events after processing all world assets
@@ -398,6 +402,10 @@ impl WorldInstanceSpawner {
                         // but otherwise, entities may be left behind, or be left in an otherwise
                         // invalid state (e.g., invalid relationships).
                         Self::despawn_instance_internal(world, instance_info);
+                        // The parent may be part of another instance that was just updated.
+                        if !Self::parent_exists(world, instance_info.parent) {
+                            continue;
+                        }
                         Self::spawn_dynamic_internal(world, *id, &mut instance_info.entity_map)?;
                         Self::set_instance_parent_sync(world, instance_info);
                         // We trigger `WorldInstanceReady` events after processing all dynamic worlds
@@ -444,6 +452,9 @@ impl WorldInstanceSpawner {
         let dynamic_worlds_to_spawn = core::mem::take(&mut self.dynamic_worlds_to_spawn);
 
         for (handle, instance_id, parent) in dynamic_worlds_to_spawn {
+            if !Self::parent_exists(world, parent) {
+                continue;
+            }
             let mut entity_map = EntityHashMap::default();
 
             match Self::spawn_dynamic_internal(world, handle.id(), &mut entity_map) {
@@ -469,6 +480,9 @@ impl WorldInstanceSpawner {
         let world_assets_to_spawn = core::mem::take(&mut self.world_assets_to_spawn);
 
         for (world_asset_handle, instance_id, parent) in world_assets_to_spawn {
+            if !Self::parent_exists(world, parent) {
+                continue;
+            }
             let mut entity_map = EntityHashMap::default();
 
             match Self::spawn_sync_internal(world, world_asset_handle.id(), &mut entity_map) {
@@ -496,6 +510,10 @@ impl WorldInstanceSpawner {
         }
 
         Ok(())
+    }
+
+    fn parent_exists(world: &World, parent: Option<Entity>) -> bool {
+        parent.is_none_or(|parent| world.get_entity(parent).is_ok())
     }
 
     fn set_instance_parent_sync(world: &mut World, instance: &InstanceInfo) {
@@ -766,6 +784,56 @@ mod tests {
     struct ComponentA {
         pub x: f32,
         pub y: f32,
+    }
+
+    #[test]
+    fn updating_nested_instances_together_does_not_panic() {
+        #[derive(Component, Reflect, Default)]
+        #[reflect(Component)]
+        struct Part;
+
+        let mut app = App::new();
+        app.add_plugins((
+            ScheduleRunnerPlugin::default(),
+            AssetPlugin::default(),
+            WorldSerializationPlugin,
+        ));
+        app.register_type::<Part>()
+            .register_type::<DynamicWorldRoot>();
+        app.update();
+        let registry = app.world().resource::<AppTypeRegistry>().clone();
+        let mut source = World::new();
+        source.insert_resource(registry);
+        let part = source.spawn(Part).id();
+        let inner_world =
+            DynamicWorldBuilder::from_world(&source, &source.resource::<AppTypeRegistry>().read())
+                .extract_entity(part)
+                .build();
+        let mut worlds = app.world_mut().resource_mut::<Assets<DynamicWorld>>();
+        let inner = worlds.add(inner_world);
+        let link = source.spawn(DynamicWorldRoot(inner.clone())).id();
+        let outer_world =
+            DynamicWorldBuilder::from_world(&source, &source.resource::<AppTypeRegistry>().read())
+                .extract_entity(link)
+                .build();
+        let mut worlds = app.world_mut().resource_mut::<Assets<DynamicWorld>>();
+        let outer = worlds.add(outer_world);
+        app.world_mut().spawn(DynamicWorldRoot(outer.clone()));
+        for _ in 0..3 {
+            app.update();
+        }
+        let count = |app: &mut App| app.world_mut().query::<&Part>().iter(app.world()).count();
+        assert_eq!(count(&mut app), 1);
+
+        let ids = [outer.id(), inner.id()];
+        app.world_mut()
+            .resource_scope(|world, mut spawner: Mut<WorldInstanceSpawner>| {
+                spawner.update_spawned_dynamic_worlds(world, &ids).unwrap();
+            });
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(count(&mut app), 1);
     }
 
     #[test]
