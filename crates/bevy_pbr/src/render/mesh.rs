@@ -1,5 +1,8 @@
 use crate::contact_shadows::ContactShadows;
-use crate::{resources::prepare_atmosphere_buffers, skin::skin_uniforms_from_world};
+use crate::{
+    resources::prepare_atmosphere_buffers,
+    skin::{skin_uniforms_from_world, SkinByteOffset},
+};
 use alloc::sync::Arc;
 use bevy_asset::uuid::Uuid;
 use bevy_asset::{embedded_asset, load_embedded_asset, AssetId, AssetIndex, AssetServer};
@@ -4504,6 +4507,7 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMeshBindGroup<I> {
         SRes<MeshAllocator>,
         SRes<RenderLightmaps>,
         SRes<MeshMetadataFallbackBuffer>,
+        SRes<RenderAssets<RenderMesh>>,
     );
     type ViewQuery = Has<MotionVectorPrepass>;
     type ItemQuery = ();
@@ -4522,6 +4526,7 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMeshBindGroup<I> {
             mesh_allocator,
             lightmaps,
             metadata_fallback_buffer,
+            render_meshes,
         ): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
@@ -4542,7 +4547,20 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMeshBindGroup<I> {
             .unwrap_or(metadata_fallback_buffer.slab_id);
         let skins_use_uniform_buffers = skins_use_uniform_buffers(&render_device.limits());
 
-        let current_skin_byte_offset = skin_uniforms.skin_byte_offset(*entity);
+        // The pipeline was specialized for the vertex layout of the mesh, so the
+        // layout has to decide which bind group we use too. The entity might not
+        // agree with it: a mesh with joint attributes can lack a `SkinnedMesh`
+        // component, in which case the shader ignores the joints that we bind, and
+        // an entity with a `SkinnedMesh` can have a mesh without joint attributes.
+        let is_skinned = render_meshes
+            .into_inner()
+            .get(mesh_asset_id)
+            .is_some_and(|render_mesh| is_skinned(&render_mesh.layout));
+        let current_skin_byte_offset = is_skinned.then(|| {
+            skin_uniforms
+                .skin_byte_offset(*entity)
+                .unwrap_or(SkinByteOffset { byte_offset: 0 })
+        });
 
         // Determine which morph bind group key we need, if any. If the platform
         // doesn't support storage buffers, there's a separate bind group per
@@ -4575,8 +4593,6 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMeshBindGroup<I> {
                     };
             }
         };
-
-        let is_skinned = current_skin_byte_offset.is_some();
 
         let lightmap_slab_index = lightmaps
             .render_lightmaps

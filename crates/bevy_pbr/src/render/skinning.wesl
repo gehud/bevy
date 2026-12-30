@@ -1,5 +1,14 @@
 import package::render::mesh_types::SkinnedMesh;
 import package::render::mesh_bindings::mesh;
+import package::render::mesh_functions::{get_previous_world_from_local, get_world_from_local};
+
+/// The value of `current_skin_index` for mesh instances without a skin.
+///
+/// The mesh of such an instance can still have joint indices and weights, for
+/// example after the `SkinnedMesh` component was removed. We place it like a mesh
+/// that isn't skinned.
+@if(SKINNED)
+const NO_SKIN: u32 = 0xffffffffu;
 
 @if(SKINNED && SKINS_USE_UNIFORM_BUFFERS)
 @group(2) @binding(1) var<uniform> joint_matrices: SkinnedMesh;
@@ -23,6 +32,9 @@ fn skin_model(
     weights: vec4<f32>,
     instance_index: u32,
 ) -> mat4x4<f32> {
+    if mesh[instance_index].current_skin_index == NO_SKIN {
+        return get_world_from_local(instance_index);
+    }
 @if(SKINS_USE_UNIFORM_BUFFERS)
     return weights.x * joint_matrices.data[indexes.x]
         + weights.y * joint_matrices.data[indexes.y]
@@ -47,6 +59,9 @@ fn skin_prev_model(
     weights: vec4<f32>,
     instance_index: u32,
 ) -> mat4x4<f32> {
+    if mesh[instance_index].current_skin_index == NO_SKIN {
+        return get_previous_world_from_local(instance_index);
+    }
 @if(SKINS_USE_UNIFORM_BUFFERS)
     return weights.x * prev_joint_matrices.data[indexes.x]
         + weights.y * prev_joint_matrices.data[indexes.y]
