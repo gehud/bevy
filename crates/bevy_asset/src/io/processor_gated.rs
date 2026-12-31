@@ -54,8 +54,10 @@ impl AssetReader for ProcessorGatedReader {
             .wait_until_processed(asset_path.clone())
             .await;
         match process_result {
-            ProcessStatus::Processed => {}
-            ProcessStatus::Failed | ProcessStatus::NonExistent => {
+            // The processor does not know assets that it does not have to process. If the asset
+            // does not exist, the reader reports it.
+            ProcessStatus::Processed | ProcessStatus::NonExistent => {}
+            ProcessStatus::Failed => {
                 return Err(AssetReaderError::NotFound(path.to_owned()));
             }
         }
@@ -63,7 +65,7 @@ impl AssetReader for ProcessorGatedReader {
         let lock = self
             .processing_state
             .get_transaction_lock(&asset_path)
-            .await?;
+            .await;
         let asset_reader = self.reader.read(path).await?;
         let reader = TransactionLockedReader::new(asset_reader, lock);
         Ok(reader)
@@ -77,8 +79,10 @@ impl AssetReader for ProcessorGatedReader {
             .wait_until_processed(asset_path.clone())
             .await;
         match process_result {
-            ProcessStatus::Processed => {}
-            ProcessStatus::Failed | ProcessStatus::NonExistent => {
+            // The processor does not know assets that it does not have to process. If the asset
+            // does not exist, the reader reports it.
+            ProcessStatus::Processed | ProcessStatus::NonExistent => {}
+            ProcessStatus::Failed => {
                 return Err(AssetReaderError::NotFound(path.to_owned()));
             }
         }
@@ -86,7 +90,7 @@ impl AssetReader for ProcessorGatedReader {
         let lock = self
             .processing_state
             .get_transaction_lock(&asset_path)
-            .await?;
+            .await;
         let meta_reader = self.reader.read_meta(path).await?;
         let reader = TransactionLockedReader::new(meta_reader, lock);
         Ok(reader)
@@ -121,11 +125,15 @@ impl AssetReader for ProcessorGatedReader {
 /// An [`AsyncRead`] impl that will hold its asset's transaction lock until [`TransactionLockedReader`] is dropped.
 pub struct TransactionLockedReader<'a> {
     reader: Box<dyn Reader + 'a>,
-    _file_transaction_lock: RwLockReadGuardArc<()>,
+    /// `None` if the processor does not know the asset, and so does not write it.
+    _file_transaction_lock: Option<RwLockReadGuardArc<()>>,
 }
 
 impl<'a> TransactionLockedReader<'a> {
-    fn new(reader: Box<dyn Reader + 'a>, file_transaction_lock: RwLockReadGuardArc<()>) -> Self {
+    fn new(
+        reader: Box<dyn Reader + 'a>,
+        file_transaction_lock: Option<RwLockReadGuardArc<()>>,
+    ) -> Self {
         Self {
             reader,
             _file_transaction_lock: file_transaction_lock,

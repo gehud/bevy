@@ -594,13 +594,17 @@ impl<'a> LoadContext<'a> {
         let hash = if self.populate_hashes {
             // NOTE: ensure meta is read while the asset bytes reader is still active to ensure transactionality
             // See `ProcessorGatedReader` for more info
-            let meta_bytes = asset_reader.read_meta_bytes(path.path()).await?;
-            let minimal: ProcessedInfoMinimal = ron::de::from_bytes(&meta_bytes)
-                .map_err(DeserializeMetaError::DeserializeMinimal)?;
-            let processed_info = minimal
-                .processed_info
-                .ok_or(ReadAssetBytesError::MissingAssetHash)?;
-            processed_info.full_hash
+            // An asset that is not processed has no hash. Assets that depend on it are then always
+            // processed again.
+            match asset_reader.read_meta_bytes(path.path()).await {
+                Ok(meta_bytes) => ron::de::from_bytes::<ProcessedInfoMinimal>(&meta_bytes)
+                    .map_err(DeserializeMetaError::DeserializeMinimal)?
+                    .processed_info
+                    .map(|info| info.full_hash)
+                    .unwrap_or_default(),
+                Err(AssetReaderError::NotFound(_)) => Default::default(),
+                Err(err) => return Err(err.into()),
+            }
         } else {
             Default::default()
         };

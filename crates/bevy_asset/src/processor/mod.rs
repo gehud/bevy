@@ -1427,22 +1427,19 @@ impl ProcessingState {
     }
 
     /// Gets a "transaction lock" that can be used to ensure no writes to asset or asset meta occur
-    /// while it is held.
+    /// while it is held. Returns [`None`] if the processor does not know the asset.
     pub(crate) async fn get_transaction_lock(
         &self,
         path: &AssetPath<'static>,
-    ) -> Result<RwLockReadGuardArc<()>, AssetReaderError> {
+    ) -> Option<RwLockReadGuardArc<()>> {
         let lock = {
             let infos = self.asset_infos.read().await;
-            let info = infos
-                .get(path)
-                .ok_or_else(|| AssetReaderError::NotFound(path.path().to_owned()))?;
             // Clone out the transaction lock first and then lock after we've dropped the
             // asset_infos. Otherwise, trying to lock a single path can block all other paths to
             // (leading to deadlocks).
-            info.file_transaction_lock.clone()
+            infos.get(path)?.file_transaction_lock.clone()
         };
-        Ok(lock.read_arc().await)
+        Some(lock.read_arc().await)
     }
 
     /// Returns a future that will not finish until the path has been processed.
